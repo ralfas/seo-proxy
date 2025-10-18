@@ -85,3 +85,45 @@ pub async fn handle(
 
     Ok(response)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_rewrite_html_simple() {
+        let html = "<html><head></head><body><h1>Old Title</h1><p>Some text</p></body></html>";
+        let rule = Rule {
+            uri_pattern: "/".to_string(),
+            selector: "h1".to_string(),
+            new_content: "New Title".to_string(),
+        };
+        let rewritten_html = rewrite_html(html, &rule);
+        assert!(rewritten_html.contains("<h1>New Title</h1>"));
+        assert!(rewritten_html.contains("<p>Some text</p>"));
+    }
+
+    #[test]
+    fn test_rewrite_html_no_match() {
+        let html = "<html><head></head><body><h2>Another Title</h2></body></html>";
+        let rule = Rule {
+            uri_pattern: "/".to_string(),
+            selector: "h1".to_string(),
+            new_content: "New Title".to_string(),
+        };
+        let rewritten_html = rewrite_html(html, &rule);
+        assert_eq!(html, rewritten_html);
+    }
+
+    #[test]
+    fn test_rewrite_html_complex_selector() {
+        let html = "<html><body><div class=\"promo\"><h1>Promo Title</h1></div></body></html>";
+        let rule = Rule {
+            uri_pattern: "/".to_string(),
+            selector: "div.promo > h1".to_string(),
+            new_content: "New Promo Title".to_string(),
+        };
+        let rewritten_html = rewrite_html(html, &rule);
+        assert!(rewritten_html.contains("<h1>New Promo Title</h1>"));
+    }
+}
