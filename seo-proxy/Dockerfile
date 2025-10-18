@@ -1,5 +1,5 @@
 # Builder Stage
-FROM rust:1.7-alpine as builder
+FROM rust:alpine as builder
 
 # Install musl-tools for static linking
 RUN apk add --no-cache musl-dev
