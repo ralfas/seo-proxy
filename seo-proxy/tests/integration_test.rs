@@ -3,7 +3,7 @@ use hyper::{Body, Request, StatusCode};
 use mockito;
 use seo_proxy::{
     config::{Config, Rule},
-    handle,
+    rewriter::handle,
     router::RuleRouter,
 };
 use std::sync::Arc;
@@ -79,6 +79,113 @@ async fn test_proxy_handler_rewrites_and_proxies() {
 
     mock_uri1.assert_async().await;
     mock_uri2.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_full_proxy_handler_with_mockito() {
+    let mut server = mockito::Server::new_async().await;
+
+    let rules = vec![
+        Rule {
+            uri_pattern: "/rewrite".to_string(),
+            selector: "h1".to_string(),
+            new_content: "Rewritten!".to_string(),
+        },
+        Rule {
+            uri_pattern: "/rewrite-miss".to_string(),
+            selector: "div.promo".to_string(),
+            new_content: "This should not appear".to_string(),
+        },
+    ];
+    let config = Config { rules };
+    let router = Arc::new(RuleRouter::new(config));
+    let router_arc_swap = Arc::new(ArcSwap::new(router));
+
+    // Mock for a route that will be rewritten
+    let mock_rewrite = server
+        .mock("GET", "/rewrite")
+        .with_status(200)
+        .with_header("content-type", "text/html")
+        .with_body("<html><body><h1>Original</h1><h2>Sub</h2></body></html>")
+        .create_async()
+        .await;
+
+    // Mock for a route with a rule that doesn't match any element
+    let mock_rewrite_miss = server
+        .mock("GET", "/rewrite-miss")
+        .with_status(200)
+        .with_header("content-type", "text/html")
+        .with_body("<html><body><h1>No promo div here</h1></body></html>")
+        .create_async()
+        .await;
+
+    // Mock for a route that has no rule
+    let mock_no_rule = server
+        .mock("GET", "/no-rule")
+        .with_status(200)
+        .with_header("content-type", "text/html")
+        .with_body("<html><body><h1>No rule for this page</h1></body></html>")
+        .create_async()
+        .await;
+
+    // --- Test the /rewrite route ---
+    let req_rewrite = Request::builder()
+        .uri("/rewrite")
+        .body(Body::empty())
+        .unwrap();
+    let res_rewrite = handle(
+        "127.0.0.1".parse().unwrap(),
+        req_rewrite,
+        server.url(),
+        router_arc_swap.clone(),
+    )
+    .await
+    .unwrap();
+    let body_bytes = hyper::body::to_bytes(res_rewrite.into_body()).await.unwrap();
+    let body_str = String::from_utf8(body_bytes.to_vec()).unwrap();
+    assert!(body_str.contains("<h1>Rewritten!</h1>"));
+    assert!(body_str.contains("<h2>Sub</h2>")); // Ensure other elements are untouched
+
+    // --- Test the /rewrite-miss route ---
+    let req_rewrite_miss = Request::builder()
+        .uri("/rewrite-miss")
+        .body(Body::empty())
+        .unwrap();
+    let res_rewrite_miss = handle(
+        "127.0.0.1".parse().unwrap(),
+        req_rewrite_miss,
+        server.url(),
+        router_arc_swap.clone(),
+    )
+    .await
+    .unwrap();
+    let body_bytes = hyper::body::to_bytes(res_rewrite_miss.into_body())
+        .await
+        .unwrap();
+    let body_str = String::from_utf8(body_bytes.to_vec()).unwrap();
+    assert!(body_str.contains("<h1>No promo div here</h1>")); // Body should be original
+
+    // --- Test the /no-rule route ---
+    let req_no_rule = Request::builder()
+        .uri("/no-rule")
+        .body(Body::empty())
+        .unwrap();
+    let res_no_rule = handle(
+        "127.0.0.1".parse().unwrap(),
+        req_no_rule,
+        server.url(),
+        router_arc_swap.clone(),
+    )
+    .await
+    .unwrap();
+    let body_bytes = hyper::body::to_bytes(res_no_rule.into_body()).await.unwrap();
+    let body_str = String::from_utf8(body_bytes.to_vec()).unwrap();
+    assert!(body_str.contains("<h1>No rule for this page</h1>")); // Body should be original
+
+    // Verify mocks were called
+    mock_rewrite.assert_async().await;
+    mock_rewrite_miss.assert_async().await;
+    mock_no_rule.assert_async().await;
 }
 
 #[tokio::test]

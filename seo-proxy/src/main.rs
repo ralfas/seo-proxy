@@ -4,7 +4,7 @@ use hyper::service::{make_service_fn, service_fn};
 use hyper::Server;
 use seo_proxy::config::{Config, Rule};
 use seo_proxy::router::RuleRouter;
-use seo_proxy::handle;
+use seo_proxy::rewriter::handle;
 use std::convert::Infallible;
 use std::env;
 use std::net::SocketAddr;
