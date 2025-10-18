@@ -140,6 +140,33 @@ For local testing, you can mount a `config.json` file. The configuration is an a
 | `GCS_OBJECT_PATH` | The path to the config file in the GCS bucket (e.g., `configs/seo-proxy.json`).                         | **If file not used** |
 | `RUST_LOG`        | (Optional) Set the logging level. (e.g., `info`, `seo_proxy=debug`).                                    | No           |
 
+## Performance
+
+To understand the performance characteristics and the overhead of the HTML rewriting logic, you can run a simple load test using a tool like `oha` or `hyperfine`.
+
+First, ensure the test harness is running:
+```bash
+sudo docker-compose up --build -d
+```
+
+### 1. Baseline (Proxying only)
+This command benchmarks the raw proxying performance without any HTML content modification.
+
+```bash
+oha http://localhost:8080/uri1
+```
+
+### 2. With HTML Rewrite
+This command benchmarks the performance including the HTML rewrite logic for a matching URI.
+
+```bash
+oha http://localhost:8080/uri2
+```
+
+**Analysis:**
+
+Compare the `Requests/sec` and latency distributions (p90, p99) from the two runs. The difference will highlight the performance cost of parsing and rewriting the HTML on the fly. This overhead is typically very low but can be important for high-throughput services.
+
 ## Production Deployment (Sidecar)
 
 In a production environment like Kubernetes, the `seo-proxy` is designed to run as a **sidecar container** alongside your main application container within the same Pod.
