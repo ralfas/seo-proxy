@@ -1,19 +1,29 @@
+mod config;
+mod router;
+
 use hyper::server::conn::AddrStream;
 use hyper::service::{make_service_fn, service_fn};
 use hyper::{Body, Request, Response, Server, StatusCode};
 use std::convert::Infallible;
 use std::env;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 
 // New imports
 use hyper::body::to_bytes;
 use scraper::{Html, Selector};
 
+use crate::config::Config;
+use crate::router::RuleRouter;
+use std::fs;
+
 async fn handle(
     client_ip: IpAddr,
     req: Request<Body>,
     upstream_target: String,
+    router: Arc<RuleRouter>,
 ) -> Result<Response<Body>, Infallible> {
+    let path = req.uri().path().to_owned();
     // The hyper_reverse_proxy::call function creates its own client, so we don't need one here.
     let response = match hyper_reverse_proxy::call(client_ip, &upstream_target, req).await {
         Ok(response) => response,
@@ -44,26 +54,31 @@ async fn handle(
             };
 
             let html_body = String::from_utf8_lossy(&body_bytes);
-            let document = Html::parse_document(&html_body);
-            let h1_selector = Selector::parse("h1").unwrap();
+            let new_html: String;
 
-            let new_html: String = if let Some(h1_element) = document.select(&h1_selector).next() {
-                let old_outer_html = h1_element.html();
-                let old_inner_html = h1_element.inner_html();
+            if let Some(rule) = router.match_rule(&path) {
+                let document = Html::parse_document(&html_body);
+                let selector = match Selector::parse(&rule.selector) {
+                    Ok(selector) => selector,
+                    Err(_) => {
+                        // In a real application, you'd want to log this error.
+                        // For now, we'll just return the original HTML.
+                        return Ok(Response::from_parts(parts, Body::from(html_body.into_owned())));
+                    }
+                };
 
-                // Reconstruct the h1 tag with the new content.
-                // This is safer than finding '>' and '<' characters.
-                let new_outer_html = old_outer_html.replacen(
-                    &old_inner_html,
-                    "REWRITTEN CONTENT",
-                    1
-                );
-
-                // Replace the old h1 tag with the new one in the whole document.
-                html_body.replacen(&old_outer_html, &new_outer_html, 1)
+                new_html = if let Some(element) = document.select(&selector).next() {
+                    let old_outer_html = element.html();
+                    let old_inner_html = element.inner_html();
+                    let new_outer_html =
+                        old_outer_html.replacen(&old_inner_html, &rule.new_content, 1);
+                    html_body.replacen(&old_outer_html, &new_outer_html, 1)
+                } else {
+                    html_body.to_string()
+                };
             } else {
-                html_body.to_string()
-            };
+                new_html = html_body.to_string();
+            }
 
             parts.headers.remove(hyper::header::CONTENT_LENGTH);
             parts.headers.remove(hyper::header::TRANSFER_ENCODING);
@@ -81,15 +96,22 @@ async fn main() {
     let listen_addr = "127.0.0.1:8080";
     let socket_addr: SocketAddr = listen_addr.parse().unwrap();
 
+    let config_str =
+        fs::read_to_string("seo-proxy/config.toml").expect("Failed to read config file");
+    let config: Config = toml::from_str(&config_str).expect("Failed to parse config file");
+    let router = Arc::new(RuleRouter::new(config));
+
     println!("Listening on {}", listen_addr);
     println!("Proxying to {}", upstream_target);
 
     let make_svc = make_service_fn(move |conn: &AddrStream| {
         let remote_addr = conn.remote_addr().ip();
         let upstream_target = upstream_target.clone();
+        let router = router.clone();
         async move {
             Ok::<_, Infallible>(service_fn(move |req| {
-                handle(remote_addr, req, upstream_target.clone())
+                let router = router.clone();
+                handle(remote_addr, req, upstream_target.clone(), router)
             }))
         }
     });

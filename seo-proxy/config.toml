@@ -1,0 +1,9 @@
+[[rule]]
+uri_pattern = "/"
+selector = "h1"
+new_content = "This is the new H1"
+
+[[rule]]
+uri_pattern = "/about"
+selector = "p"
+new_content = "This is the new paragraph on the about page."
