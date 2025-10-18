@@ -7,8 +7,7 @@ pub struct Rule {
     pub new_content: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Config {
-    #[serde(rename = "rule")]
     pub rules: Vec<Rule>,
 }
