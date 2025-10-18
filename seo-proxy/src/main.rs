@@ -1,26 +1,18 @@
-mod config;
-mod router;
-
 use arc_swap::ArcSwap;
 use hyper::server::conn::AddrStream;
 use hyper::service::{make_service_fn, service_fn};
-use hyper::{Body, Request, Response, Server, StatusCode};
+use hyper::Server;
+use seo_proxy::config::{Config, Rule};
+use seo_proxy::router::RuleRouter;
+use seo_proxy::handle;
 use std::convert::Infallible;
 use std::env;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
-
-// New imports
-use hyper::body::to_bytes;
-use scraper::{Html, Selector};
-
-use crate::config::Config;
-use crate::router::RuleRouter;
 use std::fs;
 use gcloud_storage::client::{Client, ClientConfig};
 use gcloud_storage::http::objects::get::GetObjectRequest;
 use gcloud_storage::http::objects::download::Range;
-use crate::config::Rule;
 
 async fn poll_gcs_config(
     gcs_bucket: String,
@@ -72,81 +64,6 @@ async fn poll_gcs_config(
     }
 }
 
-async fn handle(
-    client_ip: IpAddr,
-    req: Request<Body>,
-    upstream_target: String,
-    router_arc_swap: Arc<ArcSwap<RuleRouter>>,
-) -> Result<Response<Body>, Infallible> {
-    let path = req.uri().path().to_owned();
-    let router = router_arc_swap.load(); // Load the current router for this request
-
-    // The hyper_reverse_proxy::call function creates its own client, so we don't need one here.
-    let response = match hyper_reverse_proxy::call(client_ip, &upstream_target, req).await {
-        Ok(response) => response,
-        Err(_error) => {
-            return Ok(Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .body(Body::empty())
-                .unwrap());
-        }
-    };
-
-    let content_type = response
-        .headers()
-        .get(hyper::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok());
-
-    if let Some(content_type) = content_type {
-        if content_type.starts_with("text/html") {
-            let (mut parts, body) = response.into_parts();
-            let body_bytes = match to_bytes(body).await {
-                Ok(bytes) => bytes,
-                Err(_) => {
-                    return Ok(Response::builder()
-                        .status(StatusCode::INTERNAL_SERVER_ERROR)
-                        .body(Body::from("Error buffering response body"))
-                        .unwrap());
-                }
-            };
-
-            let html_body = String::from_utf8_lossy(&body_bytes);
-            let new_html: String;
-
-            if let Some(rule) = router.match_rule(&path) {
-                let document = Html::parse_document(&html_body);
-                let selector = match Selector::parse(&rule.selector) {
-                    Ok(selector) => selector,
-                    Err(_) => {
-                        // In a real application, you'd want to log this error.
-                        // For now, we'll just return the original HTML.
-                        return Ok(Response::from_parts(parts, Body::from(html_body.into_owned())));
-                    }
-                };
-
-                new_html = if let Some(element) = document.select(&selector).next() {
-                    let old_outer_html = element.html();
-                    let old_inner_html = element.inner_html();
-                    let new_outer_html =
-                        old_outer_html.replacen(&old_inner_html, &rule.new_content, 1);
-                    html_body.replacen(&old_outer_html, &new_outer_html, 1)
-                } else {
-                    html_body.to_string()
-                };
-            } else {
-                new_html = html_body.to_string();
-            }
-
-            parts.headers.remove(hyper::header::CONTENT_LENGTH);
-            parts.headers.remove(hyper::header::TRANSFER_ENCODING);
-
-            return Ok(Response::from_parts(parts, Body::from(new_html)));
-        }
-    }
-
-    Ok(response)
-}
-
 #[tokio::main]
 async fn main() {
     let upstream_target = env::var("UPSTREAM_TARGET").expect("UPSTREAM_TARGET is not set");
@@ -170,7 +87,7 @@ async fn main() {
     } else if let Ok(config_file_path) = env::var("CONFIG_FILE_PATH") {
         println!("Loading config from file: {}", config_file_path);
         let config_str = fs::read_to_string(config_file_path).expect("Failed to read config file");
-        let rules: Vec<config::Rule> =
+        let rules: Vec<Rule> =
             serde_json::from_str(&config_str).expect("Failed to parse config file");
         let config = Config { rules };
         let router = RuleRouter::new(config);
