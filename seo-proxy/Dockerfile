@@ -1,8 +1,8 @@
 # Builder Stage
 FROM rust:alpine as builder
 
-# Install musl-tools for static linking
-RUN apk add --no-cache musl-dev
+# Install build dependencies
+RUN apk add --no-cache musl-dev openssl-dev pkgconfig openssl-libs-static
 
 # Add the MUSL target for static compilation
 RUN rustup target add x86_64-unknown-linux-musl
