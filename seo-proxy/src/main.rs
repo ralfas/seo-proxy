@@ -1,6 +1,7 @@
 mod config;
 mod router;
 
+use arc_swap::ArcSwap;
 use hyper::server::conn::AddrStream;
 use hyper::service::{make_service_fn, service_fn};
 use hyper::{Body, Request, Response, Server, StatusCode};
@@ -21,9 +22,11 @@ async fn handle(
     client_ip: IpAddr,
     req: Request<Body>,
     upstream_target: String,
-    router: Arc<RuleRouter>,
+    router_arc_swap: Arc<ArcSwap<RuleRouter>>,
 ) -> Result<Response<Body>, Infallible> {
     let path = req.uri().path().to_owned();
+    let router = router_arc_swap.load(); // Load the current router for this request
+
     // The hyper_reverse_proxy::call function creates its own client, so we don't need one here.
     let response = match hyper_reverse_proxy::call(client_ip, &upstream_target, req).await {
         Ok(response) => response,
@@ -96,10 +99,13 @@ async fn main() {
     let listen_addr = "127.0.0.1:8080";
     let socket_addr: SocketAddr = listen_addr.parse().unwrap();
 
-    let config_str =
-        fs::read_to_string("seo-proxy/config.toml").expect("Failed to read config file");
+    let config_file_path =
+        env::var("CONFIG_FILE_PATH").expect("CONFIG_FILE_PATH is not set");
+    let config_str = fs::read_to_string(config_file_path).expect("Failed to read config file");
     let config: Config = toml::from_str(&config_str).expect("Failed to parse config file");
-    let router = Arc::new(RuleRouter::new(config));
+    let router = RuleRouter::new(config);
+
+    let router_arc_swap = Arc::new(ArcSwap::new(Arc::new(router)));
 
     println!("Listening on {}", listen_addr);
     println!("Proxying to {}", upstream_target);
@@ -107,11 +113,10 @@ async fn main() {
     let make_svc = make_service_fn(move |conn: &AddrStream| {
         let remote_addr = conn.remote_addr().ip();
         let upstream_target = upstream_target.clone();
-        let router = router.clone();
+        let router_arc_swap = router_arc_swap.clone();
         async move {
             Ok::<_, Infallible>(service_fn(move |req| {
-                let router = router.clone();
-                handle(remote_addr, req, upstream_target.clone(), router)
+                handle(remote_addr, req, upstream_target.clone(), router_arc_swap.clone())
             }))
         }
     });
