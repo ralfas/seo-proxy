@@ -1,23 +1,78 @@
 use hyper::server::conn::AddrStream;
 use hyper::service::{make_service_fn, service_fn};
-use hyper::{Body, Client, Request, Response, Server, StatusCode};
+use hyper::{Body, Request, Response, Server, StatusCode};
 use std::convert::Infallible;
 use std::env;
 use std::net::{IpAddr, SocketAddr};
+
+// New imports
+use hyper::body::to_bytes;
+use scraper::{Html, Selector};
 
 async fn handle(
     client_ip: IpAddr,
     req: Request<Body>,
     upstream_target: String,
 ) -> Result<Response<Body>, Infallible> {
-    let client = Client::new();
-    match hyper_reverse_proxy::call(client_ip, &upstream_target, req).await {
-        Ok(response) => Ok(response),
-        Err(_error) => Ok(Response::builder()
-            .status(StatusCode::INTERNAL_SERVER_ERROR)
-            .body(Body::empty())
-            .unwrap()),
+    // The hyper_reverse_proxy::call function creates its own client, so we don't need one here.
+    let response = match hyper_reverse_proxy::call(client_ip, &upstream_target, req).await {
+        Ok(response) => response,
+        Err(_error) => {
+            return Ok(Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .body(Body::empty())
+                .unwrap());
+        }
+    };
+
+    let content_type = response
+        .headers()
+        .get(hyper::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok());
+
+    if let Some(content_type) = content_type {
+        if content_type.starts_with("text/html") {
+            let (mut parts, body) = response.into_parts();
+            let body_bytes = match to_bytes(body).await {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    return Ok(Response::builder()
+                        .status(StatusCode::INTERNAL_SERVER_ERROR)
+                        .body(Body::from("Error buffering response body"))
+                        .unwrap());
+                }
+            };
+
+            let html_body = String::from_utf8_lossy(&body_bytes);
+            let document = Html::parse_document(&html_body);
+            let h1_selector = Selector::parse("h1").unwrap();
+
+            let new_html: String = if let Some(h1_element) = document.select(&h1_selector).next() {
+                let old_outer_html = h1_element.html();
+                let old_inner_html = h1_element.inner_html();
+
+                // Reconstruct the h1 tag with the new content.
+                // This is safer than finding '>' and '<' characters.
+                let new_outer_html = old_outer_html.replacen(
+                    &old_inner_html,
+                    "REWRITTEN CONTENT",
+                    1
+                );
+
+                // Replace the old h1 tag with the new one in the whole document.
+                html_body.replacen(&old_outer_html, &new_outer_html, 1)
+            } else {
+                html_body.to_string()
+            };
+
+            parts.headers.remove(hyper::header::CONTENT_LENGTH);
+            parts.headers.remove(hyper::header::TRANSFER_ENCODING);
+
+            return Ok(Response::from_parts(parts, Body::from(new_html)));
+        }
     }
+
+    Ok(response)
 }
 
 #[tokio::main]
