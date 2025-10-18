@@ -1,0 +1,7 @@
+[
+  {
+    "uri_pattern": "/uri2",
+    "selector": "h1",
+    "new_content": "REWRITTEN URI 2"
+  }
+]

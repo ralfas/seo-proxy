@@ -1,0 +1,15 @@
+version: '3'
+services:
+  upstream:
+    build: ./test-server
+  proxy:
+    build: ./seo-proxy
+    ports:
+      - "8080:8080"
+    depends_on:
+      - upstream
+    environment:
+      - UPSTREAM_TARGET=http://upstream:9000
+      - CONFIG_FILE_PATH=/config/config.json
+    volumes:
+      - ./config.json:/config/config.json:ro

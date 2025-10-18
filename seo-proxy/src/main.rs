@@ -96,13 +96,14 @@ async fn handle(
 #[tokio::main]
 async fn main() {
     let upstream_target = env::var("UPSTREAM_TARGET").expect("UPSTREAM_TARGET is not set");
-    let listen_addr = "127.0.0.1:8080";
+    let listen_addr = "0.0.0.0:8080";
     let socket_addr: SocketAddr = listen_addr.parse().unwrap();
 
     let config_file_path =
         env::var("CONFIG_FILE_PATH").expect("CONFIG_FILE_PATH is not set");
     let config_str = fs::read_to_string(config_file_path).expect("Failed to read config file");
-    let config: Config = toml::from_str(&config_str).expect("Failed to parse config file");
+    let rules: Vec<config::Rule> = serde_json::from_str(&config_str).expect("Failed to parse config file");
+    let config = Config { rules };
     let router = RuleRouter::new(config);
 
     let router_arc_swap = Arc::new(ArcSwap::new(Arc::new(router)));
