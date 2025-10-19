@@ -84,7 +84,7 @@ This project includes a Docker-based test harness to run the proxy and a sample 
     This command will build the Docker images for both the `proxy` and `upstream` services and run them in the background.
 
     ```bash
-    sudo docker-compose up --build -d
+    sudo docker compose up --build -d
     ```
 
 3.  **Verify the rewrite logic:**
@@ -146,7 +146,7 @@ To understand the performance characteristics and the overhead of the HTML rewri
 
 First, ensure the test harness is running:
 ```bash
-sudo docker-compose up --build -d
+sudo docker compose up --build -d
 ```
 
 ### 1. Baseline (Proxying only)
