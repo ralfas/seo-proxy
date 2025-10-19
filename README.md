@@ -63,6 +63,40 @@ graph TD
     style Port_8080 fill:#f9f,stroke:#333,stroke-width:2px
 ```
 
+## Development
+
+For developers who wish to contribute to the `seo-proxy`, this section provides instructions on how to set up a local development environment.
+
+### Prerequisites for Development
+
+*   **Rust:** The core application is written in Rust. Please install the latest stable version of Rust using the official installer, `rustup`. [Installation Guide](https://www.rust-lang.org/tools/install).
+*   **Docker and Docker Compose:** Required for running the end-to-end test harness, which includes a sample upstream service.
+    *   [Install Docker](https://docs.docker.com/get-docker/)
+    *   [Install Docker Compose](https://docs.docker.com/compose/install/)
+
+### Building and Running Locally
+
+1.  **Build the project:**
+    Navigate to the `seo-proxy` directory and use Cargo to build the binary.
+    ```bash
+    cd seo-proxy
+    cargo build
+    ```
+
+2.  **Run the Test Harness Upstream Service:**
+    To run the proxy locally, you need an upstream service to proxy to. You can use the one provided in the test harness.
+    ```bash
+    sudo docker compose up -d upstream
+    ```
+
+3.  **Run the Proxy:**
+    From the `seo-proxy` directory, run the application with `cargo run`. You must set the `UPSTREAM_TARGET` and `CONFIG_FILE_PATH` environment variables.
+    ```bash
+    cd seo-proxy
+    UPSTREAM_TARGET=http://localhost:9000 CONFIG_FILE_PATH=../config.json cargo run
+    ```
+    The proxy will now be running on `http://localhost:8080`.
+
 ## Getting Started (Test Harness)
 
 This project includes a Docker-based test harness to run the proxy and a sample upstream service locally.

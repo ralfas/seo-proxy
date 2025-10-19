@@ -3,7 +3,11 @@ services:
   upstream:
     build: ./test-server
   proxy:
-    build: ./seo-proxy
+    build:
+      context: ./seo-proxy
+      args:
+        - TARGETARCH=${TARGETARCH:-amd64}
+    platform: linux/${TARGETARCH:-amd64}
     ports:
       - "8080:8080"
     depends_on:
