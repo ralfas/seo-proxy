@@ -1,10 +1,9 @@
 # Builder Stage
-FROM rust:alpine as builder
+FROM rust:alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache musl-dev openssl-dev pkgconfig openssl-libs-static
 
-ARG TARGETPLATFORM
 ARG TARGETARCH
 
 # Add the MUSL target for static compilation
@@ -16,8 +15,9 @@ WORKDIR /usr/src/app
 # Copy dependencies manifest
 COPY Cargo.toml Cargo.lock ./
 
-# Build and cache dependencies
+# Build and cache dependencies (using the dummy main.rs)
 RUN mkdir src && echo "fn main(){}" > src/main.rs && \
+    export RUSTFLAGS='-C target-feature=+crt-static' && \
     case ${TARGETARCH} in \
     "amd64") cargo build --release --target x86_64-unknown-linux-musl ;; \
     "arm64") cargo build --release --target aarch64-unknown-linux-musl ;; \
@@ -27,25 +27,22 @@ RUN mkdir src && echo "fn main(){}" > src/main.rs && \
 COPY src ./src
 COPY config.toml ./
 
-# Build the project, statically linked
-# We are setting the linker to musl-gcc to create a static binary
+# Build the REAL application
 RUN export RUSTFLAGS='-C target-feature=+crt-static' && \
     case ${TARGETARCH} in \
     "amd64") cargo build --release --target x86_64-unknown-linux-musl ;; \
     "arm64") cargo build --release --target aarch64-unknown-linux-musl ;; \
     esac
 
+RUN export TARGET_DIR=$(case ${TARGETARCH} in "amd64") echo "x86_64-unknown-linux-musl" ;; "arm64") echo "aarch64-unknown-linux-musl" ;; esac) && \
+    mkdir -p /dist && \
+    cp /usr/src/app/target/${TARGET_DIR}/release/seo-proxy /dist/seo-proxy
+
 # Final Stage
 FROM scratch
 
-ARG TARGETARCH
+COPY --from=builder /dist/seo-proxy /seo-proxy
 
-# Copy the compiled binary from the builder stage
-COPY --from=builder /usr/src/app/target/x86_64-unknown-linux-musl/release/seo-proxy /seo-proxy-amd64
-COPY --from=builder /usr/src/app/target/aarch64-unknown-linux-musl/release/seo-proxy /seo-proxy-arm64
+CMD ["/seo-proxy"]
 
-# Use a shell command to copy the correct binary and then execute it
-CMD sh -c 'case ${TARGETARCH} in "amd64") cp /seo-proxy-amd64 /seo-proxy ;; "arm64") cp /seo-proxy-arm64 /seo-proxy ;; *) echo "Unsupported architecture: ${TARGETARCH}" && exit 1 ;; esac && /seo-proxy'
-
-# Expose port 8080
 EXPOSE 8080
